@@ -18,8 +18,8 @@
 #include "freertos/ringbuf.h"
 
 // ---------------------------------------------------------------- YOUR SETTINGS
-static const char* WIFI_SSID = "bbbb";  // 2.4 GHz only
-static const char* WIFI_PASS = "bbbbb";
+static const char* WIFI_SSID = "your-wifi-name";  // 2.4 GHz only
+static const char* WIFI_PASS = "your-wifi-password";
 #define LOG_REGS 0  // set to 1 to log every register access (for debugging the Win98 driver)
 
 // ---------------------------------------------------------------- constants
@@ -105,7 +105,7 @@ static int miiToReg(uint8_t idx) {
 static void writeRegs(uint16_t addr, const uint8_t* d, uint16_t len) {
   if ((uint32_t)addr + len > sizeof(regs)) return;
   memcpy(&regs[addr], d, len);
-  if ((int)addr <= REG_CR && REG_CR < (int)addr + len) regs[REG_CR] &= ~0x10;  // soft reset clears itself
+  if ((int)addr <= REG_CR && REG_CR < (int)addr + len) regs[REG_CR] &= ~0x11;  // soft reset (bit 4) and EEPROM autoload (bit 0) clear themselves
   if ((int)addr <= REG_PHYCNT && REG_PHYCNT < (int)addr + len) {                // PHY access handshake
     uint8_t v = regs[REG_PHYCNT];
     if (v & PHY_GO) {
@@ -161,8 +161,13 @@ static void drainCb(void*) {
     n = 60;
   }
   if ((n + 4) % 64 == 0) txBuf[n++] = 0;  // avoid a transfer that would need a zero-length packet
-  memset(txBuf + n, 0, 4);                // 4 status bytes follow every received frame
-  n += 4;
+  // 4 status bytes follow every received frame. The Windows driver drops the frame unless
+  // bit 12 (valid) is set and bits 0-11 hold the transfer length, status bytes included.
+  uint16_t status = 0x1000 | (n + 4);
+  txBuf[n++] = status & 0xFF;
+  txBuf[n++] = status >> 8;
+  txBuf[n++] = 0;
+  txBuf[n++] = 0;
   if (xfer(EP_IN, txBuf, n)) {
     txBusy = true;
     txStart = millis();
